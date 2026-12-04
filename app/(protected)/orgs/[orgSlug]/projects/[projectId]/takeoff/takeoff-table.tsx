@@ -50,7 +50,7 @@ function TakeoffRowComp({
   onUpdate,
   onDelete,
   onAddSibling,
-  onPasteQty,
+  onPasteDown,
   canWrite,
 }: {
   row: TakeoffRow;
@@ -59,7 +59,7 @@ function TakeoffRowComp({
   onUpdate: (id: string, patch: Partial<TakeoffRow>) => void;
   onDelete: (id: string) => void;
   onAddSibling: () => void;
-  onPasteQty: (lines: string[]) => void;
+  onPasteDown: (patches: Partial<TakeoffRow>[]) => void;
   canWrite: boolean;
 }) {
   const [local, setLocal] = useState(row);
@@ -71,10 +71,29 @@ function TakeoffRowComp({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [row.id]);
 
-  // Pick up qty filled in from a column paste on another row
+  // Pick up values filled in from a column paste on another row
   useEffect(() => {
     setLocal((prev) => (prev.qty === row.qty ? prev : { ...prev, qty: row.qty }));
   }, [row.qty]);
+  useEffect(() => {
+    setLocal((prev) =>
+      prev.description === row.description ? prev : { ...prev, description: row.description }
+    );
+  }, [row.description]);
+
+  // Excel column paste into Description: first line here, the rest fill down
+  const handleDescriptionPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    if (!canWrite) return;
+    const lines = e.clipboardData
+      .getData("text/plain")
+      .replace(/(\r?\n)+$/, "")
+      .split(/\r?\n/)
+      .map((l) => l.split("\t")[0].trim());
+    if (lines.length < 2) return;
+    e.preventDefault();
+    handleBlur("description", lines[0]);
+    onPasteDown(lines.slice(1).map((l) => ({ description: l || null })));
+  };
 
   // Cancel any pending save on unmount
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, []);
@@ -196,6 +215,7 @@ function TakeoffRowComp({
               value={local.description ?? ""}
               onChange={(e) => handleChange("description", e.target.value)}
               onBlur={(e) => handleBlur("description", e.target.value)}
+              onPaste={handleDescriptionPaste}
               onKeyDown={onEnter}
               readOnly={!canWrite}
               className={cell}
@@ -254,7 +274,9 @@ function TakeoffRowComp({
           value={local.qty}
           onCommit={(v) => { set("qty", v); flush({ qty: v }); }}
           onKeyDown={onEnter}
-          onPasteLines={onPasteQty}
+          onPasteLines={(lines) =>
+            onPasteDown(lines.map((l) => ({ qty: Math.round((parseFloat(l) || 0) * 100) / 100 })))
+          }
           readOnly={!canWrite}
           className={cn(cell, "text-right tabular-nums")}
           placeholder="0.00"
@@ -571,19 +593,17 @@ export function TakeoffTable({
     [userId, rows, takeoffId, supabase]
   );
 
-  // Excel column paste: fill qty down the rows below `startId` in the same section
-  const pasteQtyDown = useCallback(
-    (startId: string, lines: string[]) => {
+  // Excel column paste: apply one patch per row below `startId` in the same section
+  const pasteDown = useCallback(
+    (startId: string, patches: Partial<TakeoffRow>[]) => {
       const start = rows.find((r) => r.id === startId);
       if (!start) return;
       const catRows = rows
         .filter((r) => r.scope_category === start.scope_category)
         .sort((a, b) => a.sort_order - b.sort_order);
-      const targets = catRows.slice(catRows.indexOf(start) + 1, catRows.indexOf(start) + 1 + lines.length);
-      targets.forEach((r, i) => {
-        updateRow(r.id, { qty: Math.round((parseFloat(lines[i]) || 0) * 100) / 100 });
-      });
-      const skipped = lines.length - targets.length;
+      const targets = catRows.slice(catRows.indexOf(start) + 1, catRows.indexOf(start) + 1 + patches.length);
+      targets.forEach((r, i) => updateRow(r.id, patches[i]));
+      const skipped = patches.length - targets.length;
       if (skipped > 0) {
         toast.warning(`${skipped} pasted ${skipped === 1 ? "value" : "values"} didn't fit — add more rows and paste again.`);
       }
@@ -798,7 +818,7 @@ export function TakeoffTable({
                         onUpdate={updateRow}
                         onDelete={deleteRow}
                         onAddSibling={() => addRow(cat.key)}
-                        onPasteQty={(lines) => pasteQtyDown(row.id, lines)}
+                        onPasteDown={(patches) => pasteDown(row.id, patches)}
                         canWrite={canWrite}
                       />
                     ))}
