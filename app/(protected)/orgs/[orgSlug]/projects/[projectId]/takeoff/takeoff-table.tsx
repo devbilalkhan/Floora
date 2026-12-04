@@ -50,6 +50,7 @@ function TakeoffRowComp({
   onUpdate,
   onDelete,
   onAddSibling,
+  onPasteQty,
   canWrite,
 }: {
   row: TakeoffRow;
@@ -58,6 +59,7 @@ function TakeoffRowComp({
   onUpdate: (id: string, patch: Partial<TakeoffRow>) => void;
   onDelete: (id: string) => void;
   onAddSibling: () => void;
+  onPasteQty: (lines: string[]) => void;
   canWrite: boolean;
 }) {
   const [local, setLocal] = useState(row);
@@ -68,6 +70,11 @@ function TakeoffRowComp({
     setLocal((prev) => ({ ...prev, ...row }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [row.id]);
+
+  // Pick up qty filled in from a column paste on another row
+  useEffect(() => {
+    setLocal((prev) => (prev.qty === row.qty ? prev : { ...prev, qty: row.qty }));
+  }, [row.qty]);
 
   // Cancel any pending save on unmount
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, []);
@@ -247,6 +254,7 @@ function TakeoffRowComp({
           value={local.qty}
           onCommit={(v) => { set("qty", v); flush({ qty: v }); }}
           onKeyDown={onEnter}
+          onPasteLines={onPasteQty}
           readOnly={!canWrite}
           className={cn(cell, "text-right tabular-nums")}
           placeholder="0.00"
@@ -563,6 +571,26 @@ export function TakeoffTable({
     [userId, rows, takeoffId, supabase]
   );
 
+  // Excel column paste: fill qty down the rows below `startId` in the same section
+  const pasteQtyDown = useCallback(
+    (startId: string, lines: string[]) => {
+      const start = rows.find((r) => r.id === startId);
+      if (!start) return;
+      const catRows = rows
+        .filter((r) => r.scope_category === start.scope_category)
+        .sort((a, b) => a.sort_order - b.sort_order);
+      const targets = catRows.slice(catRows.indexOf(start) + 1, catRows.indexOf(start) + 1 + lines.length);
+      targets.forEach((r, i) => {
+        updateRow(r.id, { qty: Math.round((parseFloat(lines[i]) || 0) * 100) / 100 });
+      });
+      const skipped = lines.length - targets.length;
+      if (skipped > 0) {
+        toast.warning(`${skipped} pasted ${skipped === 1 ? "value" : "values"} didn't fit — add more rows and paste again.`);
+      }
+    },
+    [rows, updateRow]
+  );
+
   const deleteRow = useCallback(
     async (id: string) => {
       setRows((prev) => prev.filter((r) => r.id !== id));
@@ -770,6 +798,7 @@ export function TakeoffTable({
                         onUpdate={updateRow}
                         onDelete={deleteRow}
                         onAddSibling={() => addRow(cat.key)}
+                        onPasteQty={(lines) => pasteQtyDown(row.id, lines)}
                         canWrite={canWrite}
                       />
                     ))}

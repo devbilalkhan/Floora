@@ -18,6 +18,7 @@ export function CalcInput({
   placeholder,
   onKeyDown,
   readOnly,
+  onPasteLines,
 }: {
   value: number;
   onCommit: (v: number) => void;
@@ -25,6 +26,9 @@ export function CalcInput({
   placeholder?: string;
   onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
   readOnly?: boolean;
+  /** Multi-line paste (e.g. an Excel column): the first line commits to this
+   *  input, the remaining lines are handed here for the caller to fill down. */
+  onPasteLines?: (lines: string[]) => void;
 }) {
   const [display, setDisplay] = useState(value === 0 ? "" : String(value));
   const focused = useRef(false);
@@ -53,6 +57,19 @@ export function CalcInput({
       readOnly={readOnly}
       className={className}
       onChange={(e) => setDisplay(e.target.value)}
+      onPaste={(e) => {
+        if (!onPasteLines || readOnly) return;
+        const lines = e.clipboardData
+          .getData("text/plain")
+          .replace(/(\r?\n)+$/, "")
+          .split(/\r?\n/)
+          // First cell of each row; drop thousands separators / spaces from Excel
+          .map((l) => l.split("\t")[0].replace(/[,\s]/g, ""));
+        if (lines.length < 2) return;
+        e.preventDefault();
+        commit(lines[0]);
+        onPasteLines(lines.slice(1));
+      }}
       onFocus={(e) => {
         focused.current = true;
         e.target.select();
